@@ -3,6 +3,63 @@ title: "R Notebook"
 output: html_notebook
 ---
 
+
+
+```{r}
+carpeta_destino <- "datos_night_to_day"
+if (!dir.exists(carpeta_destino)) {
+  unzip("archive.zip", exdir = carpeta_destino)
+}
+
+# Listar todas las imágenes 
+archivos <- list.files(
+  path = carpeta_destino,
+  pattern = "\\.(jpg|jpeg|png)$",
+  recursive = TRUE,
+  full.names = TRUE,
+  ignore.case = TRUE
+)
+
+# Mapear carpetas *A -> "day" y *B -> "night"
+carpeta_padre <- basename(dirname(archivos))
+etiquetas <- ifelse(grepl("A$", carpeta_padre), "day",
+             ifelse(grepl("B$", carpeta_padre), "night", NA))
+
+df <- data.frame(
+  filepath = archivos,
+  label = etiquetas,
+  stringsAsFactors = FALSE
+)
+df <- df[!is.na(df$label), ]
+
+# Random shuffle estratificado 70 / 15 / 15
+crear_splits <- function(datos) {
+  datos$split <- NA_character_
+  for (clase in unique(datos$label)) {
+    idx <- sample(which(datos$label == clase)) # Random shuffle por clase
+    n <- length(idx)
+    n_train <- floor(0.70 * n)
+    n_val   <- floor(0.15 * n)
+    
+    datos$split[idx[1:n_train]] <- "train"
+    datos$split[idx[(n_train + 1):(n_train + n_val)]] <- "val"
+    datos$split[idx[(n_train + n_val + 1):n]] <- "test"
+  }
+  datos[sample(nrow(datos)), ] # Mezcla final de filas
+}
+
+df_splits <- crear_splits(df)
+write.csv(df_splits, "dataset_splits.csv", row.names = FALSE)
+
+
+```
+
+```{r}
+table(Clase = df_splits$label, Particion = df_splits$split)
+```
+
+
+
 ## **Clasificador del conjunto de imágenes de Columbia**
 
 - **Exterior Noche** (*outdoor-night*)
