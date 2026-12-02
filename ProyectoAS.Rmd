@@ -58,6 +58,104 @@ write.csv(df_splits, "dataset_splits.csv", row.names = FALSE)
 table(Clase = df_splits$label, Particion = df_splits$split)
 ```
 
+```{r}
+library(jpeg)
+library(png)
+
+extraer_features_imagen <- function(ruta) {
+  if (grepl("\\.png$", ruta, ignore.case = TRUE)) {
+    img <- readPNG(ruta)
+  } else {
+    img <- readJPEG(ruta)
+  }
+  
+  # Asegurar 3 canales RGB
+  if (length(dim(img)) == 2) {
+    img <- array(rep(img, 3), dim = c(nrow(img), ncol(img), 3))
+  }
+  
+  R <- img[, , 1]
+  G <- img[, , 2]
+  B <- img[, , 3]
+  
+  # Luminancia perceptual (Y) 
+  lum <- 0.299 * R + 0.587 * G + 0.114 * B
+  q_lum <- quantile(lum, probs = c(0.10, 0.50, 0.90), names = FALSE)
+  
+  # Secciones verticales (Tercio superior = cielo, inferior = suelo) 
+  alto <- nrow(lum)
+  tercio <- max(1, floor(alto / 3))
+  lum_top <- lum[1:tercio, , drop = FALSE]
+  lum_bot <- lum[(alto - tercio + 1):alto, , drop = FALSE]
+  
+  top_mean <- mean(lum_top)
+  bot_mean <- mean(lum_bot)
+  
+  # Espacio HSV (usando rgb2hsv de R base) 
+  hsv_mat <- rgb2hsv(as.vector(R), as.vector(G), as.vector(B), maxColorValue = 1)
+  
+  # FFT 2D (señal AC sin DC) y Entropía de Shannon 
+  filas_sub <- round(seq(1, nrow(lum), length.out = 64))
+  cols_sub  <- round(seq(1, ncol(lum), length.out = 64))
+  lum_sub   <- lum[filas_sub, cols_sub]
+  
+  lum_ac <- lum_sub - mean(lum_sub)
+  espectro_ac <- Mod(fft(lum_ac))^2
+  energia_ac_total <- sum(espectro_ac) + 1e-8
+  idx_bajas <- c(1:8, 57:64)
+  energia_bajas_ac <- sum(espectro_ac[idx_bajas, idx_bajas])
+  
+  hist_y <- hist(lum, breaks = seq(0, 1, length.out = 33), plot = FALSE)$counts
+  probs  <- hist_y[hist_y > 0] / sum(hist_y)
+  entropia_y <- -sum(probs * log2(probs))
+  
+  c(
+    # Luminancia global (7)
+    lum_mean        = mean(lum),
+    lum_sd          = sd(lum),
+    lum_median      = q_lum[2],
+    lum_p10         = q_lum[1],
+    lum_p90         = q_lum[3],
+    prop_oscuros    = mean(lum < 0.20),
+    prop_claros     = mean(lum > 0.70),
+    
+    # Zonas verticales: cielo vs suelo (5)
+    top_lum_mean    = top_mean,
+    top_prop_osc    = mean(lum_top < 0.20),
+    top_prop_claros = mean(lum_top > 0.70),
+    bot_lum_mean    = bot_mean,
+    ratio_top_bot   = (top_mean + 0.01) / (bot_mean + 0.01),
+    
+    # Canales RGB y temperatura de color (7)
+    r_mean          = mean(R),
+    g_mean          = mean(G),
+    b_mean          = mean(B),
+    r_sd            = sd(R),
+    g_sd            = sd(G),
+    b_sd            = sd(B),
+    ratio_br        = (mean(B) + 1e-4) / (mean(R) + 1e-4),
+    
+    # Espacio HSV (3)
+    saturation_mean = mean(hsv_mat["s", ]),
+    hue_sin_mean    = mean(sin(2 * pi * hsv_mat["h", ])),
+    hue_cos_mean    = mean(cos(2 * pi * hsv_mat["h", ])),
+    
+    # Frecuencia y entropía (2)
+    fft_ac_low_ratio = energia_bajas_ac / energia_ac_total,
+    entropia_y       = entropia_y
+  )
+}
+
+# Calcular y cachear en CSV
+if (!file.exists("features_senales.csv")) {
+  df_splits <- read.csv("dataset_splits.csv", stringsAsFactors = FALSE)
+  matriz_feat <- t(sapply(df_splits$filepath, extraer_features_imagen))
+  df_features <- cbind(df_splits, as.data.frame(matriz_feat))
+  write.csv(df_features, "features_senales.csv", row.names = FALSE)
+} else {
+  df_features <- read.csv("features_senales.csv", stringsAsFactors = FALSE)
+}
+```
 
 
 ## **Clasificador del conjunto de imágenes de Columbia**
