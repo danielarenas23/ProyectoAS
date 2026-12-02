@@ -287,6 +287,15 @@ plot(valores_k, acc_val_knn * 100, type = "b", pch = 19, col = "blue",
 # Predicción final en TEST
 pred_test_knn <- knn(train = X_train_sc, test = X_test_sc,
                      cl = train_df$label, k = mejor_k)
+
+# Matriz de confusión en Test
+conf_knn <- table(Real = test_df$label, Prediccion = pred_test_knn)
+print(conf_knn)
+
+# Métricas guardadas por separado (Diapositiva 7)
+acc_knn  <- mean(pred_test_knn == test_df$label)   #accuracy
+sens_knn <- conf_knn["night", "night"] / sum(conf_knn["night", ])  #sensibilidad
+prec_knn <- conf_knn["night", "night"] / sum(conf_knn[, "night"])  #precisión
 ```
 
 
