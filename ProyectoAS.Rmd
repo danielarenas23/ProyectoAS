@@ -3,16 +3,183 @@ title: "R Notebook"
 output: html_notebook
 ---
 
-This is an [R Markdown](http://rmarkdown.rstudio.com) Notebook. When you execute code within the notebook, the results appear beneath the code. 
+## **Clasificador del conjunto de imágenes de Columbia**
 
-Try executing this chunk by clicking the *Run* button within the chunk or by placing your cursor inside it and pressing *Ctrl+Shift+Enter*. 
+- **Exterior Noche** (*outdoor-night*)
+- **Exterior Día** (*outdoor-day*)
+
+Descarga el conjunto de datos de imágenes de Columbia y descomprímelo:  
+http://euler.stat.yale.edu/~tba3/class_data/columbiaImages.zip
+
+Descarga los metadatos:  
+http://euler.stat.yale.edu/~tba3/class_data/photoMetaData.csv
 
 ```{r}
-plot(cars)
+library(jpeg)
+library(class)
+# install.packages("caret")
+library(caret)
+
+# Establecer la semilla para reproducibilidad
+set.seed(123)
+
+# Ruta a las imágenes y carga de metadatos
+path <- "./columbiaImages"
+files <- dir(path, full.names = TRUE)   # devuelve ruta completa con extensiones de archivo
+csvfile <- "photoMetadata.csv"
+meta <- read.csv(csvfile, as.is = TRUE)  # as.is = TRUE conserva formato texto
+
+# Seleccionar las primeras 250 imágenes y filtrar por categoría para el conjunto de entrenamiento
+
+files2 <- files[meta$category %in% c("outdoor-night", "outdoor-day")]
+meta2 <- meta[meta$category %in% c("outdoor-night", "outdoor-day"),]
+
+# Crear índices de muestreo estratificado
+train_indices <- createDataPartition(meta2$category, p = 0.7, list = FALSE)
+
+# Dividir en entrenamiento y prueba
+files_train <- files2[train_indices]
+files_test <- files2[-train_indices]
+
+meta_train <- meta2[train_indices, ]
+meta_test <- meta2[-train_indices, ]
+
+# Verificar proporciones de "outdoor-day" y "outdoor-night" en los conjuntos
+prop_train <- table(meta_train$category) / nrow(meta_train)
+prop_test <- table(meta_test$category) / nrow(meta_test)
+
+cat("Proporciones en entrenamiento:\n")
+print(prop_train)
+
+cat("Proporciones en prueba:\n")
+print(prop_test) #Desbalanceado: deberiamos de balancear
+```
+```{r}
+# Crear etiquetas (tags) para el conjunto de entrenamiento
+pchSymb_train <- rep(0, length(files_train))
+pchSymb_train[meta_train$category == "outdoor-day"] <- 1
+
+# Crear etiquetas (tags) para el conjunto de prueba
+pchSymb_test <- rep(0, length(files_test))
+pchSymb_test[meta_test$category == "outdoor-day"] <- 1
+
+
+
+# Crear una matriz para almacenar los valores RGB medianos para el conjunto de entrenamiento
+RGB_train <- matrix(0, nrow = length(files_train), ncol = 3)
+for (j in 1:length(files_train)) {
+  z <- readJPEG(files_train[j])
+  RGB_train[j, 1] = median(z[,,1]) # R
+  RGB_train[j, 2] = median(z[,,2]) # G
+  RGB_train[j, 3] = median(z[,,3]) # B
+}
+
+# Crear una matriz para almacenar los valores RGB medianos para el conjunto de prueba
+RGB_test <- matrix(0, nrow = length(files_test), ncol = 3)
+for (j in 1:length(files_test)) {
+  z <- readJPEG(files_test[j])
+  RGB_test[j, 1] = median(z[,,1])
+  RGB_test[j, 2] = median(z[,,2])
+  RGB_test[j, 3] = median(z[,,3])
+}
 ```
 
-Add a new chunk by clicking the *Insert Chunk* button on the toolbar or by pressing *Ctrl+Alt+I*.
+### Media circular del componente Hue
 
-When you save the notebook, an HTML file containing the code and output will be saved alongside it (click the *Preview* button or press *Ctrl+Shift+K* to preview the HTML file).
+El componente **Hue (H)** del espacio HSV representa un **ángulo de color**.  
+Aunque se expresa en el intervalo \([0,1]\), no puede promediarse linealmente.  
+Para obtener un valor medio correcto, requiere una transformación (por ejemplo, usando seno y coseno)
 
-The preview shows you a rendered HTML copy of the contents of the editor. Consequently, unlike *Knit*, *Preview* does not run any R code chunks. Instead, the output of the chunk when it was last run in the editor is displayed.
+
+```{r}
+### 1) Calcular HSV original para train y test
+HSV_train <- matrix(0, nrow = nrow(RGB_train), ncol = 3)
+HSV_test  <- matrix(0, nrow = nrow(RGB_test),  ncol = 3)
+
+for (i in 1:nrow(RGB_train)) {
+  HSV_train[i, ] <- rgb2hsv(RGB_train[i, 1],
+                            RGB_train[i, 2],
+                            RGB_train[i, 3],
+                            maxColorValue = 1)   # medianas entre 0 y 1
+}
+
+for (i in 1:nrow(RGB_test)) {
+  HSV_test[i, ] <- rgb2hsv(RGB_test[i, 1],
+                           RGB_test[i, 2],
+                           RGB_test[i, 3],
+                           maxColorValue = 1)
+}
+
+### 2) Guardar copias EXACTAS de HSV original
+HSV_train_original <- HSV_train
+HSV_test_original  <- HSV_test
+
+### 3) Representación CIRCULAR del Hue para entrenar KNN
+# Train
+H_angle_train <- HSV_train_original[,1] * 2*pi #pasar a angulo en radianes
+H_sin_train   <- sin(H_angle_train)
+H_cos_train   <- cos(H_angle_train)
+
+# Test
+H_angle_test <- HSV_test_original[,1] * 2*pi
+H_sin_test   <- sin(H_angle_test)
+H_cos_test   <- cos(H_angle_test)
+
+### 4) Construir matrices finales sin saltos (Hue se reemplaza por sin/cos)
+HSV_train_circular <- cbind(
+  H_sin_train,
+  H_cos_train,
+  HSV_train_original[,2],   # Saturación
+  HSV_train_original[,3]    # Value
+)
+
+HSV_test_circular <- cbind(
+  H_sin_test,
+  H_cos_test,
+  HSV_test_original[,2],
+  HSV_test_original[,3]
+)
+
+
+```
+
+
+
+# Comparación directa de Hue original y transformado
+```{r}
+cat("Hue original (HSV_test_original[,1]):\n")
+print(HSV_test_original[,1])
+
+cat("\nHue seno:\n")
+print(H_sin_test)
+
+cat("\nHue coseno:\n")
+print(H_cos_test)
+
+```
+
+
+
+```{r}
+# Calcular la matriz de confusión
+
+knn_pred <- knn(train = RGB_train, test = RGB_test, cl = pchSymb_train, k = 5)   # knn_pred devuelve el resultado en test
+exactitud <- mean(knn_pred == pchSymb_test)   # aciertos / total
+cat("Exactitud (accuracy) en el conjunto de test:", exactitud, "\n")
+
+
+conf_matrix_manual <- table(Real = pchSymb_test, Prediccion = knn_pred)
+print("Matriz de Confusión (manual):")
+print(conf_matrix_manual)
+
+# Sensibilidad para la clase noche (etiqueta 0): de las imágenes de noche, ¿cuántas detecta?
+sens_noche <- conf_matrix_manual["0", "0"] / sum(conf_matrix_manual["0", ])
+cat("Sensibilidad (recall) para las imágenes de noche:", sens_noche, "\n")
+```
+
+
+
+
+
+
+
