@@ -318,7 +318,17 @@ print(H_cos_test)
 ```{r}
 # Calcular la matriz de confusión
 
-knn_pred <- knn(train = RGB_train, test = RGB_test, cl = pchSymb_train, k = 5)   # knn_pred devuelve el resultado en test
+# Escalamos las variables HSV de arriba
+HSV_train_scaled <- scale(HSV_train_circular)
+HSV_test_scaled  <- scale(HSV_test_circular, 
+                          center = attr(HSV_train_scaled, "scaled:center"), 
+                          scale  = attr(HSV_train_scaled, "scaled:scale"))
+
+# Cambiamos RGB_train y RGB_test por las escaladas
+knn_pred <- knn(train = HSV_train_scaled, test = HSV_test_scaled, cl = pchSymb_train, k = 5)
+#knn_pred <- knn(train = RGB_train, test = RGB_test, cl = pchSymb_train, k = 5)    # knn_pred devuelve el resultado en test
+
+
 exactitud <- mean(knn_pred == pchSymb_test)   # aciertos / total
 cat("Exactitud (accuracy) en el conjunto de test:", exactitud, "\n")
 
