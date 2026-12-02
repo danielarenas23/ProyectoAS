@@ -158,16 +158,8 @@ if (!file.exists("features_senales.csv")) {
 ```
 
 
-## **Clasificador del conjunto de imágenes de Columbia**
+## **Clasificador del conjunto de imágenes de Night-to-day**
 
-- **Exterior Noche** (*outdoor-night*)
-- **Exterior Día** (*outdoor-day*)
-
-Descarga el conjunto de datos de imágenes de Columbia y descomprímelo:  
-http://euler.stat.yale.edu/~tba3/class_data/columbiaImages.zip
-
-Descarga los metadatos:  
-http://euler.stat.yale.edu/~tba3/class_data/photoMetaData.csv
 
 ```{r}
 library(jpeg)
@@ -239,79 +231,7 @@ for (j in 1:length(files_test)) {
 }
 ```
 
-### Media circular del componente Hue
 
-El componente **Hue (H)** del espacio HSV representa un **ángulo de color**.  
-Aunque se expresa en el intervalo \([0,1]\), no puede promediarse linealmente.  
-Para obtener un valor medio correcto, requiere una transformación (por ejemplo, usando seno y coseno)
-
-
-```{r}
-### 1) Calcular HSV original para train y test
-HSV_train <- matrix(0, nrow = nrow(RGB_train), ncol = 3)
-HSV_test  <- matrix(0, nrow = nrow(RGB_test),  ncol = 3)
-
-for (i in 1:nrow(RGB_train)) {
-  HSV_train[i, ] <- rgb2hsv(RGB_train[i, 1],
-                            RGB_train[i, 2],
-                            RGB_train[i, 3],
-                            maxColorValue = 1)   # medianas entre 0 y 1
-}
-
-for (i in 1:nrow(RGB_test)) {
-  HSV_test[i, ] <- rgb2hsv(RGB_test[i, 1],
-                           RGB_test[i, 2],
-                           RGB_test[i, 3],
-                           maxColorValue = 1)
-}
-
-### 2) Guardar copias EXACTAS de HSV original
-HSV_train_original <- HSV_train
-HSV_test_original  <- HSV_test
-
-### 3) Representación CIRCULAR del Hue para entrenar KNN
-# Train
-H_angle_train <- HSV_train_original[,1] * 2*pi #pasar a angulo en radianes
-H_sin_train   <- sin(H_angle_train)
-H_cos_train   <- cos(H_angle_train)
-
-# Test
-H_angle_test <- HSV_test_original[,1] * 2*pi
-H_sin_test   <- sin(H_angle_test)
-H_cos_test   <- cos(H_angle_test)
-
-### 4) Construir matrices finales sin saltos (Hue se reemplaza por sin/cos)
-HSV_train_circular <- cbind(
-  H_sin_train,
-  H_cos_train,
-  HSV_train_original[,2],   # Saturación
-  HSV_train_original[,3]    # Value
-)
-
-HSV_test_circular <- cbind(
-  H_sin_test,
-  H_cos_test,
-  HSV_test_original[,2],
-  HSV_test_original[,3]
-)
-
-
-```
-
-
-
-# Comparación directa de Hue original y transformado
-```{r}
-cat("Hue original (HSV_test_original[,1]):\n")
-print(HSV_test_original[,1])
-
-cat("\nHue seno:\n")
-print(H_sin_test)
-
-cat("\nHue coseno:\n")
-print(H_cos_test)
-
-```
 
 
 
@@ -342,9 +262,62 @@ sens_noche <- conf_matrix_manual["0", "0"] / sum(conf_matrix_manual["0", ])
 cat("Sensibilidad (recall) para las imágenes de noche:", sens_noche, "\n")
 ```
 
+### CODIGO DANI 
+
+```{r prep-modelos-clasicos, message=FALSE, warning=FALSE}
+# Instalar si faltan: install.packages(c("class", "rpart", "rpart.plot", "ranger"))
+library(class)
+library(rpart)
+library(rpart.plot)
+library(ranger)
+
+set.seed(42)
+df_features <- read.csv("features_senales.csv", stringsAsFactors = FALSE)
+
+# Identificar las 24 columnas de señales
+cols_x <- setdiff(names(df_features), c("filepath", "label", "split"))
+
+# Separar particiones
+train_df <- df_features[df_features$split == "train", ]
+val_df   <- df_features[df_features$split == "val", ]
+test_df  <- df_features[df_features$split == "test", ]
+
+# Convertir etiquetas a factor (day = clase base, night = clase positiva)
+train_df$label <- factor(train_df$label, levels = c("day", "night"))
+val_df$label   <- factor(val_df$label,   levels = c("day", "night"))
+test_df$label  <- factor(test_df$label,  levels = c("day", "night"))
+
+# Estandarización Z-score (obligatoria para KNN; neutra para árboles)
+X_train_sc <- scale(train_df[, cols_x])
+medias_tr  <- attr(X_train_sc, "scaled:center")
+desv_tr    <- attr(X_train_sc, "scaled:scale")
+
+X_val_sc  <- scale(val_df[, cols_x],  center = medias_tr, scale = desv_tr)
+X_test_sc <- scale(test_df[, cols_x], center = medias_tr, scale = desv_tr)
+```
 
 
+```{r modelo-knn}
+valores_k <- seq(1, 25, by = 2)
 
+acc_val_knn <- sapply(valores_k, function(k) {
+  pred_v <- knn(train = X_train_sc, test = X_val_sc, cl = train_df$label, k = k)
+  mean(pred_v == val_df$label)
+})
+
+mejor_k <- valores_k[which.max(acc_val_knn)]
+cat("KNN -> Mejor k en validación:", mejor_k,
+    "| Val Accuracy:", round(max(acc_val_knn) * 100, 2), "%\n")
+
+# Gráfico de ajuste de k para el informe
+plot(valores_k, acc_val_knn * 100, type = "b", pch = 19, col = "blue",
+     xlab = "Número de vecinos (k)", ylab = "Accuracy en Validación (%)",
+     main = "Selección de hiperparámetro k en KNN")
+
+# Predicción final en TEST
+pred_test_knn <- knn(train = X_train_sc, test = X_test_sc,
+                     cl = train_df$label, k = mejor_k)
+```
 
 
 
