@@ -320,4 +320,111 @@ pred_test_knn <- knn(train = X_train_sc, test = X_test_sc,
 ```
 
 
+## Codigo Randon Forest Jose Luis adecuandolo a lo nuestro
+```{r}
+# Instalar si falta yardstick: install.packages("yardstick")
+library(readr)
+library(dplyr)
+library(ranger)
+library(yardstick)
+library(parallel)
+
+set.seed(42)
+n_hilos <- max(1, detectCores() - 1)
+
+# 1. Cargar nuestro CSV maestro cacheado y separar las particiones 70 / 15 / 15
+df_features <- read_csv("features_senales.csv", show_col_types = FALSE) %>%
+  mutate(label = factor(label, levels = c("day", "night")))
+
+train <- df_features %>% filter(split == "train")
+val   <- df_features %>% filter(split == "val")
+test  <- df_features %>% filter(split == "test")
+
+# 2. Seleccionar automáticamente las 24 señales del conglomerado
+features <- setdiff(names(df_features), c("filepath", "label", "split"))
+
+# 3. Grid Search de hiperparámetros evaluando F1-Score en VALIDATION (15%)
+grid <- expand.grid(
+  num.trees     = c(100, 200, 500),
+  min.node.size = c(1, 3, 5, 10),
+  max.depth     = c(3, 7, 10)
+)
+
+resultados_grid <- data.frame()
+
+for (i in seq_len(nrow(grid))) {
+  m <- ranger(
+    x             = train[, features],
+    y             = train$label,
+    num.trees     = grid$num.trees[i],
+    min.node.size = grid$min.node.size[i],
+    max.depth     = grid$max.depth[i],
+    num.threads   = n_hilos,
+    seed          = 42
+  )
+  
+  pred_val <- predict(m, data = val[, features])$predictions
+  
+  resultados_grid <- rbind(resultados_grid, data.frame(
+    num.trees     = grid$num.trees[i],
+    min.node.size = grid$min.node.size[i],
+    max.depth     = grid$max.depth[i],
+    f1            = f_meas_vec(val$label, pred_val, event_level = "second")
+  ))
+}
+
+# Mostrar las 5 mejores combinaciones encontradas en validación
+mejor <- resultados_grid %>% arrange(desc(f1)) %>% slice(1)
+print(mejor)
+
+# 4. Entrenar el modelo definitivo con los mejores hiperparámetros e importancia
+rf <- ranger(
+  x             = train[, features],
+  y             = train$label,
+  num.trees     = mejor$num.trees,
+  min.node.size = mejor$min.node.size,
+  max.depth     = mejor$max.depth,
+  importance    = "permutation",
+  num.threads   = n_hilos,
+  seed          = 42
+)
+
+# 5. Evaluación final en TEST (15%) con yardstick
+pred_test_rf <- predict(rf, data = test[, features])$predictions
+
+acc_rf  <- accuracy_vec(test$label, pred_test_rf)
+prec_rf <- precision_vec(test$label, pred_test_rf, event_level = "second")
+rec_rf  <- recall_vec(test$label, pred_test_rf, event_level = "second")
+f1_rf   <- f_meas_vec(test$label, pred_test_rf, event_level = "second")
+
+cat("Accuracy (Exactitud):", round(acc_rf * 100, 2), "%\n")
+cat("Precision:",            round(prec_rf * 100, 2), "%\n")
+cat("Recall:",               round(rec_rf * 100, 2), "%\n")
+cat("F1-Score:",             round(f1_rf * 100, 2), "%\n")
+
+# Guardar fila estandarizada para la tabla comparativa global del proyecto
+fila_rf <- data.frame(
+  Modelo    = paste0("Random Forest (", mejor$num.trees, " árboles, depth=", mejor$max.depth, ")"),
+  Accuracy  = round(acc_rf * 100, 2),
+  Precision = round(prec_rf * 100, 2),
+  Recall    = round(rec_rf * 100, 2),
+  F1_Score  = round(f1_rf * 100, 2)
+)
+
+# 6. Gráfico de importancia de las 24 variables
+importancia <- sort(rf$variable.importance, decreasing = TRUE)
+print(round(importancia, 5))
+
+par(mar = c(5, 10, 4, 2)) # Amplía margen izquierdo para que no se corten los nombres
+barplot(
+  rev(importancia),
+  horiz     = TRUE,
+  las       = 1,
+  col       = "steelblue",
+  main      = "Importancia por permutación (24 señales)",
+  xlab      = "Caída de precisión al permutar la variable",
+  cex.names = 0.75
+)
+```
+
 
