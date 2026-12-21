@@ -404,3 +404,87 @@ barplot(
 ```
 
 
+
+
+
+
+
+# MLP
+
+
+
+```{r datos}
+library(dplyr)
+library(yardstick)
+
+df <- read.csv("features_senales.csv", stringsAsFactors = FALSE)
+df$label <- factor(df$label, levels = c("day", "night"))
+cols_x <- setdiff(names(df), c("filepath", "label", "split"))
+
+train <- df[df$split == "train", ]
+val   <- df[df$split == "val", ]
+test  <- df[df$split == "test", ]
+
+X_train <- scale(train[, cols_x])
+centro  <- attr(X_train, "scaled:center")
+escala  <- attr(X_train, "scaled:scale")
+X_val   <- scale(val[, cols_x],  center = centro, scale = escala)
+X_test  <- scale(test[, cols_x], center = centro, scale = escala)
+
+# Mismas métricas para todos los modelos ("night" = clase positiva)
+a_clase <- function(p) factor(ifelse(p > 0.5, "night", "day"), levels = c("day", "night"))
+
+metricas <- function(nombre, real, pred) {
+  data.frame(
+    Modelo    = nombre,
+    Accuracy  = round(100 * accuracy_vec(real, pred), 2),
+    Precision = round(100 * precision_vec(real, pred, event_level = "second"), 2),
+    Recall    = round(100 * recall_vec(real, pred, event_level = "second"), 2),
+    F1_Score  = round(100 * f_meas_vec(real, pred, event_level = "second"), 2)
+  )
+}
+
+# Comprobación: "day" debe ser claramente más luminoso que "night"
+tapply(df$lum_mean, df$label, mean)
+```
+
+## Baseline: un solo umbral de luminancia
+
+```{r baseline}
+umbrales <- quantile(train$lum_mean, probs = seq(0.01, 0.99, 0.01))
+acc_umbral <- sapply(umbrales, function(u)
+  mean((train$lum_mean < u) == (train$label == "night")))
+u_opt <- umbrales[which.max(acc_umbral)]
+
+pred_base <- factor(ifelse(test$lum_mean < u_opt, "night", "day"),
+                    levels = c("day", "night"))
+fila_base <- metricas("Umbral de luminancia", test$label, pred_base)
+fila_base
+```
+```{r mlp}
+library(nnet)
+
+y_train <- as.numeric(train$label == "night")
+grid <- expand.grid(size = c(2, 4, 8, 16), decay = c(0.001, 0.01, 0.1))
+
+entrenar_mlp <- function(size, decay) {
+  set.seed(42)
+  nnet(x = X_train, y = y_train, size = size, decay = decay,
+       entropy = TRUE, maxit = 500, trace = FALSE)
+}
+
+grid$f1 <- mapply(function(s, d) {
+  m <- entrenar_mlp(s, d)
+  f_meas_vec(val$label, a_clase(predict(m, X_val)[, 1]), event_level = "second")
+}, grid$size, grid$decay)
+
+mejor <- grid[which.max(grid$f1), ]
+print(mejor)
+
+mlp <- entrenar_mlp(mejor$size, mejor$decay)
+pred_mlp <- a_clase(predict(mlp, X_test)[, 1])
+fila_mlp <- metricas(paste0("MLP (", mejor$size, " neuronas)"), test$label, pred_mlp)
+table(Real = test$label, Prediccion = pred_mlp)
+fila_mlp
+```
+
