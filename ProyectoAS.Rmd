@@ -403,6 +403,52 @@ barplot(
 )
 ```
 
+# Validación Columbia
+
+```{r}
+# 2. Extraer las mismas 24 características (y cachear en CSV)
+csv_ext <- "features_columbia_ext.csv"
+df_ext <- read.csv(csv_ext, stringsAsFactors = FALSE)
+df_ext$label <- factor(df_ext$label, levels = c("day", "night"))
+
+# Verificar balance de clases en el conjunto externo
+cat("Distribución de clases en conjunto externo:\n")
+print(table(df_ext$label))
+
+# 3. Asegurar que usamos exactamente las mismas columnas en el mismo orden
+cols_x <- setdiff(names(df_features), c("filepath", "label", "split"))
+
+# ------------------------------------------------------------------------------
+# A. Predicción con k-NN (escalando con la media y sd del TRAIN original)
+# ------------------------------------------------------------------------------
+X_ext_sc <- scale(df_ext[, cols_x], center = medias_tr, scale = desv_tr)
+
+pred_ext_knn <- knn(
+  train = X_train_sc,
+  test  = X_ext_sc,
+  cl    = train_df$label,
+  k     = mejor_k
+)
+
+cat("\n--- RESULTADOS k-NN (CONJUNTO EXTERNO) ---\n")
+print(table(Real = df_ext$label, Prediccion = pred_ext_knn))
+cat("Accuracy: ", round(accuracy_vec(df_ext$label, pred_ext_knn) * 100, 2), "%\n")
+cat("Precision:", round(precision_vec(df_ext$label, pred_ext_knn, event_level = "second") * 100, 2), "%\n")
+cat("Recall:   ", round(recall_vec(df_ext$label, pred_ext_knn, event_level = "second") * 100, 2), "%\n")
+cat("F1-Score: ", round(f_meas_vec(df_ext$label, pred_ext_knn, event_level = "second") * 100, 2), "%\n")
+
+# ------------------------------------------------------------------------------
+# B. Predicción con Random Forest (usando el objeto 'rf' ya entrenado)
+# ------------------------------------------------------------------------------
+pred_ext_rf <- predict(rf, data = df_ext[, cols_x])$predictions
+
+cat("\n--- RESULTADOS RANDOM FOREST (CONJUNTO EXTERNO) ---\n")
+print(table(Real = df_ext$label, Prediccion = pred_ext_rf))
+cat("Accuracy: ", round(accuracy_vec(df_ext$label, pred_ext_rf) * 100, 2), "%\n")
+cat("Precision:", round(precision_vec(df_ext$label, pred_ext_rf, event_level = "second") * 100, 2), "%\n")
+cat("Recall:   ", round(recall_vec(df_ext$label, pred_ext_rf, event_level = "second") * 100, 2), "%\n")
+cat("F1-Score: ", round(f_meas_vec(df_ext$label, pred_ext_rf, event_level = "second") * 100, 2), "%\n")
+```
 
 
 
