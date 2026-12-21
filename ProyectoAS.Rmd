@@ -237,9 +237,6 @@ for (j in 1:length(files_test)) {
 ```{r prep-modelos-clasicos, message=FALSE, warning=FALSE}
 # Instalar si faltan: install.packages(c("class", "rpart", "rpart.plot", "ranger"))
 library(class)
-library(rpart)
-library(rpart.plot)
-library(ranger)
 
 set.seed(42)
 df_features <- read.csv("features_senales.csv", stringsAsFactors = FALSE)
