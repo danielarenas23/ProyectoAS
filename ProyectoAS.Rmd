@@ -158,79 +158,6 @@ if (!file.exists("features_senales.csv")) {
 ```
 
 
-## **Clasificador del conjunto de imágenes de Night-to-day**
-
-
-```{r}
-library(jpeg)
-library(class)
-# install.packages("caret")
-library(caret)
-
-# Establecer la semilla para reproducibilidad
-set.seed(123)
-
-# Ruta a las imágenes y carga de metadatos
-path <- "./columbiaImages"
-files <- dir(path, full.names = TRUE)   # devuelve ruta completa con extensiones de archivo
-csvfile <- "photoMetadata.csv"
-meta <- read.csv(csvfile, as.is = TRUE)  # as.is = TRUE conserva formato texto
-
-# Seleccionar las primeras 250 imágenes y filtrar por categoría para el conjunto de entrenamiento
-
-files2 <- files[meta$category %in% c("outdoor-night", "outdoor-day")]
-meta2 <- meta[meta$category %in% c("outdoor-night", "outdoor-day"),]
-
-# Crear índices de muestreo estratificado
-train_indices <- createDataPartition(meta2$category, p = 0.7, list = FALSE)
-
-# Dividir en entrenamiento y prueba
-files_train <- files2[train_indices]
-files_test <- files2[-train_indices]
-
-meta_train <- meta2[train_indices, ]
-meta_test <- meta2[-train_indices, ]
-
-# Verificar proporciones de "outdoor-day" y "outdoor-night" en los conjuntos
-prop_train <- table(meta_train$category) / nrow(meta_train)
-prop_test <- table(meta_test$category) / nrow(meta_test)
-
-cat("Proporciones en entrenamiento:\n")
-print(prop_train)
-
-cat("Proporciones en prueba:\n")
-print(prop_test) #Desbalanceado: deberiamos de balancear
-```
-```{r}
-# Crear etiquetas (tags) para el conjunto de entrenamiento
-pchSymb_train <- rep(0, length(files_train))
-pchSymb_train[meta_train$category == "outdoor-day"] <- 1
-
-# Crear etiquetas (tags) para el conjunto de prueba
-pchSymb_test <- rep(0, length(files_test))
-pchSymb_test[meta_test$category == "outdoor-day"] <- 1
-
-
-
-# Crear una matriz para almacenar los valores RGB medianos para el conjunto de entrenamiento
-RGB_train <- matrix(0, nrow = length(files_train), ncol = 3)
-for (j in 1:length(files_train)) {
-  z <- readJPEG(files_train[j])
-  RGB_train[j, 1] = median(z[,,1]) # R
-  RGB_train[j, 2] = median(z[,,2]) # G
-  RGB_train[j, 3] = median(z[,,3]) # B
-}
-
-# Crear una matriz para almacenar los valores RGB medianos para el conjunto de prueba
-RGB_test <- matrix(0, nrow = length(files_test), ncol = 3)
-for (j in 1:length(files_test)) {
-  z <- readJPEG(files_test[j])
-  RGB_test[j, 1] = median(z[,,1])
-  RGB_test[j, 2] = median(z[,,2])
-  RGB_test[j, 3] = median(z[,,3])
-}
-```
-
 
 ### CODIGO DANI 
 
@@ -267,18 +194,19 @@ X_test_sc <- scale(test_df[, cols_x], center = medias_tr, scale = desv_tr)
 ```{r modelo-knn}
 valores_k <- seq(1, 25, by = 2)
 
-acc_val_knn <- sapply(valores_k, function(k) {
+f1_val_knn <- sapply(valores_k, function(k) {
   pred_v <- knn(train = X_train_sc, test = X_val_sc, cl = train_df$label, k = k)
-  mean(pred_v == val_df$label)
+  vp <- sum(pred_v == "night" & val_df$label == "night")   # noches acertadas
+  2 * vp / (2 * vp + sum(pred_v != val_df$label))          # F1 = 2VP / (2VP + FP + FN)
 })
 
-mejor_k <- valores_k[which.max(acc_val_knn)]
+mejor_k <- valores_k[which.max(f1_val_knn)]
 cat("KNN -> Mejor k en validación:", mejor_k,
-    "| Val Accuracy:", round(max(acc_val_knn) * 100, 2), "%\n")
+    "| Val F1:", round(max(f1_val_knn) * 100, 2), "%\n")
 
 # Gráfico de ajuste de k para el informe
-plot(valores_k, acc_val_knn * 100, type = "b", pch = 19, col = "blue",
-     xlab = "Número de vecinos (k)", ylab = "Accuracy en Validación (%)",
+plot(valores_k, f1_val_knn * 100, type = "b", pch = 19, col = "blue",
+     xlab = "Número de vecinos (k)", ylab = "F1 en Validación (%)",
      main = "Selección de hiperparámetro k en KNN")
 
 # Predicción final en TEST
@@ -293,6 +221,7 @@ print(conf_knn)
 acc_knn  <- mean(pred_test_knn == test_df$label)   #accuracy
 sens_knn <- conf_knn["night", "night"] / sum(conf_knn["night", ])  #sensibilidad
 prec_knn <- conf_knn["night", "night"] / sum(conf_knn[, "night"])  #precisión
+f1_knn <- 2 * prec_knn * sens_knn / (prec_knn + sens_knn)  #F1
 ```
 
 
@@ -498,9 +427,12 @@ tapply(df$lum_mean, df$label, mean)
 
 ```{r baseline}
 umbrales <- quantile(train$lum_mean, probs = seq(0.01, 0.99, 0.01))
-acc_umbral <- sapply(umbrales, function(u)
-  mean((train$lum_mean < u) == (train$label == "night")))
-u_opt <- umbrales[which.max(acc_umbral)]
+f1_umbral <- sapply(umbrales, function(u) {
+  pred_u <- ifelse(train$lum_mean < u, "night", "day")
+  vp <- sum(pred_u == "night" & train$label == "night")
+  2 * vp / (2 * vp + sum(pred_u != train$label))
+})
+u_opt <- umbrales[which.max(f1_umbral)]
 
 pred_base <- factor(ifelse(test$lum_mean < u_opt, "night", "day"),
                     levels = c("day", "night"))
