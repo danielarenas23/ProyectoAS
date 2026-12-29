@@ -439,6 +439,7 @@ pred_base <- factor(ifelse(test$lum_mean < u_opt, "night", "day"),
 fila_base <- metricas("Umbral de luminancia", test$label, pred_base)
 fila_base
 ```
+
 ```{r mlp}
 library(nnet)
 
@@ -464,5 +465,97 @@ pred_mlp <- a_clase(predict(mlp, X_test)[, 1])
 fila_mlp <- metricas(paste0("MLP (", mejor$size, " neuronas)"), test$label, pred_mlp)
 table(Real = test$label, Prediccion = pred_mlp)
 fila_mlp
+```
+
+
+
+
+
+
+
+
+
+# Columbia  en luminancia y MLP + Resumen Columbia
+
+
+
+```{r}
+#Umbral
+pred_ext_base <- factor(ifelse(df_ext$lum_mean < u_opt, "night", "day"),
+                        levels = c("day", "night"))
+
+#MLP
+X_ext <- scale(df_ext[, cols_x], center = centro, scale = escala)
+pred_ext_mlp <- a_clase(predict(mlp, X_ext)[, 1])
+
+#Los cuatro modelos
+tabla_columbia <- rbind(
+  metricas("Umbral",        df_ext$label, pred_ext_base),
+  metricas("KNN",           df_ext$label, pred_ext_knn),
+  metricas("Random Forest", df_ext$label, pred_ext_rf),
+  metricas("MLP",           df_ext$label, pred_ext_mlp)
+)
+tabla_columbia
+
+# Matrices de confusión de los dos nuevos
+table(Real = df_ext$label, Prediccion = pred_ext_base)
+table(Real = df_ext$label, Prediccion = pred_ext_mlp)
+```
+
+
+
+
+
+## ¿Qué fotos fallan?
+
+```{r}
+preds_ext <- list(Umbral = pred_ext_base, KNN = pred_ext_knn,
+                  RF = pred_ext_rf, MLP = pred_ext_mlp)
+
+# Cuántos modelos fallan en cada foto
+df_ext$n_fallan <- rowSums(sapply(preds_ext, function(p) p != df_ext$label))
+table(Real = df_ext$label, Modelos_que_fallan = df_ext$n_fallan)
+
+#Las fotos en las que fallan los cuatro
+columnas <- intersect(c("filepath", "label", "lum_mean", "top_lum_mean"), names(df_ext))
+df_ext[df_ext$n_fallan == 4, columnas]
+
+#Brillo medio: night-to-day frente a Columbia
+tapply(df$lum_mean, df$label, mean)
+tapply(df_ext$lum_mean, df_ext$label, mean)
+u_opt
+```
+
+```{r}
+library(jpeg)
+dificiles <- df_ext[df_ext$n_fallan == 4, ]
+rutas <- ifelse(file.exists(dificiles$filepath), dificiles$filepath,
+                file.path("columbiaImages", basename(dificiles$filepath)))
+stopifnot(length(rutas) > 0, all(file.exists(rutas)))
+
+par(mfrow = c(4, 7), mar = c(0.5, 0.5, 2, 0.5))
+for (i in seq_along(rutas)) {
+  img <- readJPEG(rutas[i])
+  plot(NA, xlim = c(0, ncol(img)), ylim = c(0, nrow(img)), asp = 1,
+       axes = FALSE, xlab = "", ylab = "",
+       main = paste0(dificiles$label[i], " (", round(dificiles$lum_mean[i], 2), ")"))
+  rasterImage(img, 0, 0, ncol(img), nrow(img))
+}
+```
+```{r}
+dir.create("figuras", showWarnings = FALSE)
+elegidas <- c(3, 6, 10, 11, 19, 1)   # posición en el mosaico, de izquierda a derecha
+
+png("figuras/fallos_columbia.png", width = 2700, height = 1400, res = 300)
+par(mfrow = c(2, 3), mar = c(0.5, 0.5, 2, 0.5))
+for (i in elegidas) {
+  img <- readJPEG(rutas[i])
+  plot(NA, xlim = c(0, ncol(img)), ylim = c(0, nrow(img)), asp = 1,
+       axes = FALSE, xlab = "", ylab = "",
+       main = paste0(ifelse(dificiles$label[i] == "day", "Día", "Noche"),
+                     " (", round(dificiles$lum_mean[i], 2), ")"))
+  rasterImage(img, 0, 0, ncol(img), nrow(img))
+}
+dev.off()
 ```
 
